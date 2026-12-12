@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OmniRetail POS — One Platform. Every Retail Operation.</title>
+<link rel="manifest" href="/manifest.json"><link rel="stylesheet" href="/styles.css"></head>
+<body>
+<aside class="side" id="side">
+  <div class="logo"><i></i><span class="lbl">OmniRetail</span></div>
+  <div class="grp">Operate</div><div id="nav"></div>
+  <div class="me"><div class="av">T</div><div class="lbl"><b>Tahmid</b><div class="crumb">Tenant Owner</div></div><button class="lbl" onclick="toast('Signed out (demo)')">Logout</button></div>
+</aside>
+<div class="main">
+  <header class="top">
+    <button class="ibtn" onclick="side.classList.toggle('min')" aria-label="Collapse sidebar">☰</button>
+    <div><h1 id="title">Overview</h1><div class="crumb" id="crumb">OmniRetail / Overview</div></div>
+    <div class="sp"></div>
+    <select class="inp" id="branch" onchange="onBranchChange(this.value)"></select>
+    <div class="live-money" id="liveMoney" onclick="go('orders')" title="View Sales Tracker">
+      <span>💰 Sales:</span> <b id="todayRev">$0.00</b> (<span id="todayCount">0</span>)
+    </div>
+    <input class="inp" id="gsearch" placeholder="Search products…" onkeydown="if(event.key==='Enter'){go('inventory');invQ.value=this.value;renderInv()}">
+    <span class="net" id="net"><b></b><span id="netTxt">Online</span></span>
+    <button class="ibtn" onclick="toggleOffline()">Simulate offline</button>
+    <button class="ibtn" onclick="syncQueue()">Sync (<span id="qc">0</span>)</button>
+    <button class="ibtn" onclick="go('notif')" aria-label="Notifications">🔔 <b id="nc">3</b></button><button class="ibtn" id="themeBtn" onclick="toggleTheme()">◐</button>
+  </header>
+  <section class="view on" id="v-overview"></section>
+  <section class="view" id="v-pos">
+    <div class="pl">
+      <input class="inp" id="q" placeholder="Scan barcode, IMEI or search SKU…  (F2)" oninput="renderTiles()" style="padding:14px;font-size:15px">
+      <div class="keys"><span><kbd>F2</kbd> Search</span><span><kbd>F4</kbd> Park Sale</span><span><kbd>F8</kbd> Tender</span><span><kbd>ESC</kbd> Clear</span></div>
+      <div class="chips" id="chips"></div><div class="tiles" id="tiles"></div>
+    </div>
+    <div class="pr">
+      <div style="display:flex;gap:8px"><select class="inp" id="tier" onchange="renderCart()" style="flex:1"><option value="STANDARD">Walk-in (Standard)</option><option value="VIP">Aisha Rahman · Gold · VIP 15%</option><option value="EMPLOYEE">Employee · 25%</option></select><button class="btn" onclick="discountFlow()">Discount %</button></div>
+      <div class="cart" id="cart"></div>
+      <div class="tot"><div><span>Subtotal</span><span id="sub"></span></div><div><span>Discount</span><span id="dis"></span></div><div><span>Tax (8%)</span><span id="tax"></span></div><div class="g"><span>Total</span><span id="grand"></span></div><div class="crumb" id="pts"></div></div>
+      <div class="dock"><button class="btn w" onclick="park()">Park (F4)</button><button class="btn" onclick="recall()">Recall (<span id="pc">0</span>)</button><button class="btn d" onclick="clearCart()">Clear</button><button class="btn p big" onclick="tender()">Tender (F8)</button></div>
+    </div>
+  </section>
+  <section class="view" id="v-inventory"></section>
+  <section class="view" id="v-orders"></section>
+  <section class="view" id="v-reports"></section>
+  <section class="view" id="v-barcode"></section>
+</div>
+<div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
+<div class="toasts" id="toasts"></div>
+<script src="/js/db.js"></script><script src="/js/app.js"></script>
+</body></html>
