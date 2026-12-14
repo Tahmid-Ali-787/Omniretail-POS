@@ -7,12 +7,13 @@
     "start": "node dist/server.js",
     "migrate": "ts-node src/infrastructure/db/migrate.ts",
     "bootstrap": "ts-node scripts/bootstrap.ts",
-    "test": "ts-node tests/gofPatterns.test.ts"
+    "test": "ts-node tests/gofPatterns.test.ts && ts-node tests/saas.unit.test.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^16.4.5",
+    "drizzle-orm": "^0.45.4",
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.11.5",
@@ -25,7 +26,13 @@
     "@types/jsonwebtoken": "^9.0.6",
     "@types/node": "^20.12.7",
     "@types/pg": "^8.11.6",
+    "drizzle-kit": "^0.18.1",
     "ts-node": "^10.9.2",
     "typescript": "^5.4.5"
+  },
+  "allowScripts": {
+    "esbuild@0.18.20": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true
   }
 }

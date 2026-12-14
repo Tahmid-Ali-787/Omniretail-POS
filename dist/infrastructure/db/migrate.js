@@ -10,25 +10,56 @@ const pg_1 = require("pg");
 const env_1 = require("../../config/env");
 /**
  * Minimal, dependency-free migration runner.
- * - Applies every db/migrations/*.sql file once, in filename order.
- * - Records each applied file in schema_migrations.
+ * - On a fresh database (no schema_migrations table and no core tables), applies
+ *   db/schema.sql as the baseline, then applies db/migrations/*.sql in order.
+ * - On an existing database, applies only unapplied db/migrations/*.sql files.
+ * - Records each applied migration file in schema_migrations.
  * - Runs inside a transaction per file; a failure rolls that file back.
  */
 async function runMigrations(pool, log = true) {
-    const dir = path_1.default.join(__dirname, '../../../db/migrations');
-    const files = fs_1.default.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+    const migrationsDir = path_1.default.join(__dirname, '../../../db/migrations');
+    const schemaFile = path_1.default.join(__dirname, '../../../db/schema.sql');
+    const files = fs_1.default.existsSync(migrationsDir)
+        ? fs_1.default.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort()
+        : [];
     await pool.query(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       filename    TEXT PRIMARY KEY,
       applied_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+    const appliedRows = await pool.query('SELECT filename FROM schema_migrations');
+    const alreadyApplied = new Set(appliedRows.rows.map((r) => String(r.filename)));
+    const freshMigrationsTable = alreadyApplied.size === 0;
+    // Fresh hosted DBs (e.g. new Supabase project) have no base tables yet.
+    // Apply the canonical base schema first, then reconcile/feature migrations.
+    if (freshMigrationsTable && fs_1.default.existsSync(schemaFile)) {
+        const core = await pool.query(`SELECT to_regclass('public.tenants') AS tenants, to_regclass('public.orders') AS orders`);
+        const hasCoreTables = !!(core.rows[0]?.tenants && core.rows[0]?.orders);
+        if (!hasCoreTables) {
+            const schemaSql = fs_1.default.readFileSync(schemaFile, 'utf8');
+            const client = await pool.connect();
+            try {
+                await client.query('BEGIN');
+                await client.query(schemaSql);
+                await client.query('COMMIT');
+                if (log)
+                    console.log('[migrate] applied base schema (db/schema.sql)');
+            }
+            catch (err) {
+                await client.query('ROLLBACK').catch(() => undefined);
+                throw new Error(`Base schema failed: ${err.message}`);
+            }
+            finally {
+                client.release();
+            }
+        }
+    }
     const applied = [];
     for (const file of files) {
-        const exists = await pool.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [file]);
-        if (exists.rows.length)
+        if (alreadyApplied.has(file))
             continue;
-        const sql = fs_1.default.readFileSync(path_1.default.join(dir, file), 'utf8');
+        const sql = fs_1.default.readFileSync(path_1.default.join(migrationsDir, file), 'utf8');
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
