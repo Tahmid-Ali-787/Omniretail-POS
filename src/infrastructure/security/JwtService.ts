@@ -1,49 +1,63 @@
 import jwt from 'jsonwebtoken';
-import crypto from 'crypto';
+import { env } from '../../config/env';
 
 export type UserRole = 'SUPER_ADMIN' | 'TENANT_OWNER' | 'STORE_MANAGER' | 'CASHIER' | 'INVENTORY_CLERK';
+export type AuthContext = 'PLATFORM' | 'TENANT';
 
-export interface TokenPayload {
-  userId: string;
-  tenantId: string;
-  branchId?: string;
+export interface AccessTokenPayload {
+  sub: string;                // user id
+  sid: string;                // session id
+  ctx: AuthContext;
+  tid?: string;               // tenant id for TENANT context
+  mid?: string;               // membership id for TENANT context
   role: UserRole;
+  perms: string[];
+  ptype: 'access';
 }
 
-const ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'dev_access_secret_omniretail';
-const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'dev_refresh_secret_omniretail';
-
-// In-memory store for active rotating refresh token IDs (use Redis in production)
-const activeRefreshTokens = new Set<string>();
+export interface RefreshTokenPayload {
+  sub: string;
+  sid: string;
+  jti: string;
+  ptype: 'refresh';
+}
 
 /**
- * Stateless JWT Auth: 15-minute access tokens + rotating refresh tokens (NFR-SEC-02)
+ * JWT issuing/verification only. Refresh-token persistence and rotation live in
+ * TokenService so logout and context switches can be revoked server-side.
  */
 export class JwtService {
-  static issueTokenPair(payload: TokenPayload) {
-    const jti = crypto.randomUUID();
-    const accessToken = jwt.sign(payload, ACCESS_SECRET, { expiresIn: '15m' });
-    const refreshToken = jwt.sign({ ...payload, jti }, REFRESH_SECRET, { expiresIn: '7d' });
-    activeRefreshTokens.add(jti);
-    return { accessToken, refreshToken, expiresIn: 900 };
-  }
-
-  static verifyAccessToken(token: string): TokenPayload {
-    return jwt.verify(token, ACCESS_SECRET) as TokenPayload;
-  }
-
-  static rotateRefreshToken(token: string) {
-    const decoded = jwt.verify(token, REFRESH_SECRET) as TokenPayload & { jti: string };
-    if (!activeRefreshTokens.has(decoded.jti)) {
-      throw new Error('Refresh token revoked or already rotated.');
-    }
-    // Revoke old refresh token immediately (rotation)
-    activeRefreshTokens.delete(decoded.jti);
-    return this.issueTokenPair({
-      userId: decoded.userId,
-      tenantId: decoded.tenantId,
-      branchId: decoded.branchId,
-      role: decoded.role,
+  static signAccess(payload: Omit<AccessTokenPayload, 'ptype'>): string {
+    return jwt.sign({ ...payload, ptype: 'access' }, env.accessSecret, {
+      expiresIn: env.accessTtlSeconds,
+      issuer: 'omniretail',
+      audience: 'omniretail-app',
     });
+  }
+
+  static signRefresh(payload: Omit<RefreshTokenPayload, 'ptype'>): string {
+    return jwt.sign({ ...payload, ptype: 'refresh' }, env.refreshSecret, {
+      expiresIn: `${env.refreshTtlDays}d`,
+      issuer: 'omniretail',
+      audience: 'omniretail-refresh',
+    });
+  }
+
+  static verifyAccess(token: string): AccessTokenPayload {
+    const decoded = jwt.verify(token, env.accessSecret, {
+      issuer: 'omniretail',
+      audience: 'omniretail-app',
+    }) as AccessTokenPayload;
+    if (decoded.ptype !== 'access') throw new Error('Not an access token.');
+    return decoded;
+  }
+
+  static verifyRefresh(token: string): RefreshTokenPayload {
+    const decoded = jwt.verify(token, env.refreshSecret, {
+      issuer: 'omniretail',
+      audience: 'omniretail-refresh',
+    }) as RefreshTokenPayload;
+    if (decoded.ptype !== 'refresh') throw new Error('Not a refresh token.');
+    return decoded;
   }
 }

@@ -1,4 +1,4 @@
-import { PoolClient } from 'pg';
+import { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { dbPool } from './pool';
 import { IProductRepository } from '../../domain/repositories/IProductRepository';
 import { IOrderRepository } from '../../domain/repositories/IOrderRepository';
@@ -11,20 +11,33 @@ import { PostgresBarcodeRepository } from '../repositories/PostgresBarcodeReposi
 
 export class UnitOfWork {
   private client: PoolClient | null = null;
+  private tenantId = '';
   public products!: IProductRepository;
   public orders!: IOrderRepository;
   public audit!: IAuditRepository;
   public barcodes!: IBarcodeRepository;
 
   async begin(tenantId: string): Promise<void> {
+    if (!tenantId) throw new Error('A tenant context is required.');
+    this.tenantId = tenantId;
     this.client = await dbPool.connect();
     await this.client.query('BEGIN');
     await this.client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
 
-    this.products = new PostgresProductRepository(this.client);
-    this.orders = new PostgresOrderRepository(this.client);
-    this.audit = new PostgresAuditRepository(this.client);
-    this.barcodes = new PostgresBarcodeRepository(this.client);
+    this.products = new PostgresProductRepository(this.client, tenantId);
+    this.orders = new PostgresOrderRepository(this.client, tenantId);
+    this.audit = new PostgresAuditRepository(this.client, tenantId);
+    this.barcodes = new PostgresBarcodeRepository(this.client, tenantId);
+  }
+
+  /** Escape hatch for module-specific SQL inside the same transaction. */
+  sql<R extends QueryResultRow = any>(text: string, params: any[] = []): Promise<QueryResult<R>> {
+    if (!this.client) throw new Error('No active transaction.');
+    return this.client.query<R>(text, params);
+  }
+
+  get activeTenantId(): string {
+    return this.tenantId;
   }
 
   async commit(): Promise<void> {

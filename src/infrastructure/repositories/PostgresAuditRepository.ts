@@ -2,7 +2,7 @@ import { PoolClient } from 'pg';
 import { AuditEntry, IAuditRepository } from '../../domain/repositories/IAuditRepository';
 
 export class PostgresAuditRepository implements IAuditRepository {
-  constructor(private client: PoolClient) {}
+  constructor(private client: PoolClient, private tenantId: string) {}
 
   async append(entry: AuditEntry): Promise<string> {
     const res = await this.client.query(
@@ -10,7 +10,7 @@ export class PostgresAuditRepository implements IAuditRepository {
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id`,
       [
-        entry.tenantId,
+        this.tenantId,
         entry.userId,
         entry.authorizingManagerId || null,
         entry.actionType,
@@ -25,9 +25,10 @@ export class PostgresAuditRepository implements IAuditRepository {
     const res = await this.client.query(
       `SELECT id, user_id, authorizing_manager_id, action_type, entity_id, payload_snapshot_json, timestamp
        FROM audit_logs
+       WHERE tenant_id=$1
        ORDER BY timestamp DESC
-       LIMIT $1`,
-      [limit]
+       LIMIT $2`,
+      [this.tenantId, Math.min(Number(limit) || 50, 500)]
     );
     return res.rows;
   }

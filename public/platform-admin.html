@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Platform Admin — OmniRetail</title>
+<link rel="stylesheet" href="/platform-admin.css">
+</head>
+<body>
+<aside class="pa-side" id="paSide">
+  <a class="pa-brand" href="/platform-admin"><span class="mark">O</span><span>Omni<b>Retail</b><small>Platform</small></span></a>
+  <nav class="pa-nav" id="paNav">
+    <button data-v="dashboard" onclick="PA.go('dashboard')">Dashboard</button>
+    <button data-v="tenants" onclick="PA.go('tenants')">Shops</button>
+    <button data-v="subscriptions" onclick="PA.go('subscriptions')">Subscriptions</button>
+    <button data-v="payments" onclick="PA.go('payments')">Payments <b id="pendingDot" class="dot" hidden></b></button>
+    <button data-v="analytics" onclick="PA.go('analytics')">Analytics</button>
+    <button data-v="settings" onclick="PA.go('settings')">Settings</button>
+    <button data-v="audit-logs" onclick="PA.go('audit-logs')">Audit logs</button>
+  </nav>
+  <div class="pa-side-foot">
+    <div class="who"><span class="av" id="userAv">A</span><div><b id="userName">Administrator</b><small id="userEmail"></small></div></div>
+    <button class="link" onclick="OmniSession.logout()">Sign out</button>
+  </div>
+</aside>
+<main class="pa-main">
+  <header class="pa-top">
+    <button class="icon-btn" onclick="document.getElementById('paSide').classList.toggle('open')" aria-label="Menu">☰</button>
+    <div><h1 id="paTitle">Dashboard</h1><div class="crumb" id="paCrumb">Platform / Dashboard</div></div>
+    <div class="sp"></div>
+    <label class="ctx" id="ctxWrap" hidden><span>View</span><select id="ctxSelect" onchange="PA.switchContext(this.value)"></select></label>
+    <span class="badge">SUPER_ADMIN</span>
+    <a class="link" href="/" target="_blank" rel="noopener">Public site</a>
+  </header>
+  <div id="paView" class="pa-view"><div class="loading">Loading platform data…</div></div>
+</main>
+<div class="modal" id="modal" onclick="if(event.target===this)PA.closeModal()"><div class="mbox" id="mbox"></div></div>
+<div class="toasts" id="toasts"></div>
+<script src="/js/session.js"></script>
+<script src="/platform-admin.js"></script>
+</body>
+</html>

@@ -6,20 +6,21 @@
 <aside class="side" id="side">
   <div class="logo"><i></i><span class="lbl">OmniRetail</span></div>
   <div class="grp">Operate</div><div id="nav"></div>
-  <div class="me"><div class="av">T</div><div class="lbl"><b>Tahmid</b><div class="crumb">Tenant Owner</div></div><button class="lbl" onclick="toast('Signed out (demo)')">Logout</button></div>
+  <div class="me" id="sessionBox"><div class="av" id="userAv">U</div><div class="lbl"><b id="userName">Signed in</b><div class="crumb" id="userRole"></div></div><button class="lbl" id="logoutBtn" onclick="OmniSession.logout()">Logout</button></div>
 </aside>
 <div class="main">
   <header class="top">
     <button class="ibtn" onclick="side.classList.toggle('min')" aria-label="Collapse sidebar">☰</button>
     <div><h1 id="title">Overview</h1><div class="crumb" id="crumb">OmniRetail / Overview</div></div>
     <div class="sp"></div>
+    <select class="inp" id="contextSwitch" onchange="switchContext(this.value)" title="Switch context" style="max-width:190px;display:none"></select>
     <select class="inp" id="branch" onchange="onBranchChange(this.value)"></select>
     <div class="live-money" id="liveMoney" onclick="go('orders')" title="View Sales Tracker">
-      <span>💰 Sales:</span> <b id="todayRev">$0.00</b> (<span id="todayCount">0</span>)
+      <span>💰 Sales:</span> <b id="todayRev">—</b> (<span id="todayCount">0</span>)
     </div>
     <input class="inp" id="gsearch" placeholder="Search products…" onkeydown="if(event.key==='Enter'){go('inventory');invQ.value=this.value;renderInv()}">
     <span class="net" id="net"><b></b><span id="netTxt">Online</span></span>
-    <button class="ibtn" onclick="toggleOffline()">Simulate offline</button>
+    <button class="ibtn" onclick="toggleOffline()" title="Simulate offline mode">Offline</button>
     <button class="ibtn" onclick="syncQueue()">Sync (<span id="qc">0</span>)</button>
     <button class="ibtn" onclick="go('notif')" aria-label="Notifications">🔔 <b id="nc">3</b></button><button class="ibtn" id="themeBtn" onclick="toggleTheme()">◐</button>
   </header>
@@ -31,9 +32,9 @@
       <div class="chips" id="chips"></div><div class="tiles" id="tiles"></div>
     </div>
     <div class="pr">
-      <div style="display:flex;gap:8px"><select class="inp" id="tier" onchange="renderCart()" style="flex:1"><option value="STANDARD">Walk-in (Standard)</option><option value="VIP">Aisha Rahman · Gold · VIP 15%</option><option value="EMPLOYEE">Employee · 25%</option></select><button class="btn" onclick="discountFlow()">Discount %</button></div>
+      <div style="display:flex;gap:8px"><select class="inp" id="customer" onchange="renderCart()" style="flex:1"><option value="" data-tier="STANDARD">Walk-in customer (standard)</option></select><button class="btn" onclick="discountFlow()">Discount %</button></div>
       <div class="cart" id="cart"></div>
-      <div class="tot"><div><span>Subtotal</span><span id="sub"></span></div><div><span>Discount</span><span id="dis"></span></div><div><span>Tax (8%)</span><span id="tax"></span></div><div class="g"><span>Total</span><span id="grand"></span></div><div class="crumb" id="pts"></div></div>
+      <div class="tot"><div><span>Subtotal</span><span id="sub"></span></div><div><span>Discount</span><span id="dis"></span></div><div><span id="taxLbl">Tax</span><span id="tax"></span></div><div class="g"><span>Total</span><span id="grand"></span></div><div class="crumb" id="pts"></div></div>
       <div class="dock"><button class="btn w" onclick="park()">Park (F4)</button><button class="btn" onclick="recall()">Recall (<span id="pc">0</span>)</button><button class="btn d" onclick="clearCart()">Clear</button><button class="btn p big" onclick="tender()">Tender (F8)</button></div>
     </div>
   </section>
@@ -44,5 +45,8 @@
 </div>
 <div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
 <div class="toasts" id="toasts"></div>
-<script src="/js/db.js"></script><script src="/js/app.js"></script>
+<script src="/js/db.js"></script>
+<script src="/js/session.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script src="/js/app.js"></script>
 </body></html>

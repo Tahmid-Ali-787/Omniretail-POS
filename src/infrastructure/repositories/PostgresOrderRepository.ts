@@ -1,29 +1,30 @@
 import { PoolClient } from 'pg';
-import { IOrderRepository, OrderFilters } from '../../domain/repositories/IOrderRepository';
+import { IOrderRepository, OrderFilters, SaveOrderOptions, SaveOrderResult } from '../../domain/repositories/IOrderRepository';
 import { Order } from '../../domain/types';
 
+/**
+ * Tenant-scoped order persistence. The tenant id is supplied by the
+ * authenticated session, never by the client, and every statement filters by it.
+ */
 export class PostgresOrderRepository implements IOrderRepository {
-  constructor(private client: PoolClient) {}
+  constructor(private client: PoolClient, private tenantId: string) {}
 
-  async save(order: Order, receiptText?: string): Promise<string> {
-    const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const validCashierId = (order.cashierId && UUID_REGEX.test(order.cashierId))
-      ? order.cashierId
-      : '33333333-3333-3333-3333-333333333333';
-    const validCustomerId = (order.customerId && UUID_REGEX.test(order.customerId))
-      ? order.customerId
-      : null;
+  async save(order: Order, receiptText?: string, options: SaveOrderOptions = {}): Promise<SaveOrderResult> {
+    if (order.tenantId !== this.tenantId) throw new Error('Tenant mismatch while saving order.');
 
     const orderRes = await this.client.query(
-      `INSERT INTO orders (tenant_id, branch_id, cashier_id, customer_id, order_state, payment_method, customer_tier,
-                           subtotal, discount_total, tax_total, grand_total, receipt_text)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      `INSERT INTO orders
+         (id, tenant_id, branch_id, cashier_id, customer_id, order_state, payment_method, customer_tier,
+          subtotal, discount_total, tax_total, grand_total, receipt_text,
+          idempotency_key, tax_rate, cashier_name, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
        RETURNING id`,
       [
-        order.tenantId,
+        order.id,
+        this.tenantId,
         order.branchId,
-        validCashierId,
-        validCustomerId,
+        order.cashierId || null,
+        order.customerId || null,
         order.stateName,
         (order as any).paymentMethod || 'CARD',
         order.customerTier,
@@ -32,46 +33,69 @@ export class PostgresOrderRepository implements IOrderRepository {
         order.taxTotal,
         order.grandTotal,
         receiptText || null,
+        options.idempotencyKey || null,
+        options.taxRate ?? 0.08,
+        options.cashierName || null,
+        options.notes || null,
       ]
     );
     const orderId = orderRes.rows[0].id;
 
     for (const item of order.items) {
-      let pid = item.productId;
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pid);
-      if (!isUuid) {
-        const pRes = await this.client.query(`SELECT id FROM products WHERE sku = $1 LIMIT 1`, [item.sku || pid]);
-        if (pRes.rows.length > 0) pid = pRes.rows[0].id;
-        else pid = null as any;
-      }
-
+      const productId = /^[0-9a-f-]{36}$/i.test(item.productId) ? item.productId : null;
       await this.client.query(
-        `INSERT INTO order_line_items (tenant_id, order_id, product_id, sku, product_name, qty, unit_price, applied_decorators_json)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        `INSERT INTO order_line_items
+           (tenant_id, order_id, product_id, sku, product_name, qty, unit_price,
+            applied_decorators_json, line_total)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [
-          order.tenantId,
+          this.tenantId,
           orderId,
-          pid || null,
+          productId,
           item.sku,
           item.name,
           item.qty,
           item.getPrice(),
           JSON.stringify(item.decorators || []),
+          Number((item.getPrice() * item.qty).toFixed(2)),
         ]
       );
     }
-    return orderId;
+    return { id: orderId, replay: false };
+  }
+
+  async findByIdempotencyKey(key: string): Promise<{ id: string; receiptText: string | null } | null> {
+    const res = await this.client.query(
+      `SELECT id, receipt_text FROM orders
+       WHERE tenant_id=$1 AND idempotency_key=$2 LIMIT 1`,
+      [this.tenantId, key]
+    );
+    if (!res.rows[0]) return null;
+    return { id: res.rows[0].id, receiptText: res.rows[0].receipt_text };
+  }
+
+  async findSummary(orderId: string): Promise<any | null> {
+    const res = await this.client.query(
+      `SELECT o.*, b.name AS branch_name,
+              COALESCE((
+                SELECT json_agg(json_build_object(
+                  'productId', li.product_id, 'sku', li.sku, 'name', li.product_name,
+                  'qty', li.qty, 'unitPrice', li.unit_price, 'lineTotal', li.line_total,
+                  'decorators', li.applied_decorators_json
+                ) ORDER BY li.id)
+                FROM order_line_items li WHERE li.order_id=o.id AND li.tenant_id=o.tenant_id
+              ), '[]'::json) AS items
+       FROM orders o
+       LEFT JOIN branches b ON b.id=o.branch_id AND b.tenant_id=o.tenant_id
+       WHERE o.id=$1 AND o.tenant_id=$2`,
+      [orderId, this.tenantId]
+    );
+    return res.rows[0] || null;
   }
 
   async findById(orderId: string): Promise<Order | null> {
-    const res = await this.client.query(
-      `SELECT o.*, b.name AS branch_name FROM orders o
-       LEFT JOIN branches b ON b.id = o.branch_id
-       WHERE o.id = $1`,
-      [orderId]
-    );
-    if (res.rows.length === 0) return null;
-    const r = res.rows[0];
+    const r = await this.findSummary(orderId);
+    if (!r) return null;
     return {
       id: r.id,
       tenantId: r.tenant_id,
@@ -94,9 +118,9 @@ export class PostgresOrderRepository implements IOrderRepository {
   }
 
   async findAll(filters?: OrderFilters): Promise<any[]> {
-    const conditions: string[] = [];
-    const params: any[] = [];
-    let idx = 1;
+    const conditions: string[] = ['o.tenant_id = $1'];
+    const params: any[] = [this.tenantId];
+    let idx = 2;
 
     if (filters?.branchId && filters.branchId !== 'ALL') {
       conditions.push(`o.branch_id = $${idx++}`);
@@ -107,90 +131,107 @@ export class PostgresOrderRepository implements IOrderRepository {
       params.push(filters.paymentMethod);
     }
     if (filters?.dateRange) {
-      if (filters.dateRange === 'TODAY') {
-        conditions.push(`o.created_at >= date_trunc('day', NOW())`);
-      } else if (filters.dateRange === 'WEEK') {
-        conditions.push(`o.created_at >= NOW() - INTERVAL '7 days'`);
-      } else if (filters.dateRange === 'MONTH') {
-        conditions.push(`o.created_at >= NOW() - INTERVAL '30 days'`);
-      }
+      if (filters.dateRange === 'TODAY') conditions.push(`o.created_at >= date_trunc('day', NOW())`);
+      else if (filters.dateRange === 'WEEK') conditions.push(`o.created_at >= NOW() - INTERVAL '7 days'`);
+      else if (filters.dateRange === 'MONTH') conditions.push(`o.created_at >= NOW() - INTERVAL '30 days'`);
     }
     if (filters?.search) {
-      conditions.push(`(o.id::text LIKE $${idx} OR LOWER(b.name) LIKE $${idx} OR LOWER(o.payment_method) LIKE $${idx})`);
+      conditions.push(`(o.id::text LIKE $${idx} OR LOWER(b.name) LIKE $${idx} OR LOWER(COALESCE(o.cashier_name,'')) LIKE $${idx} OR LOWER(o.payment_method) LIKE $${idx})`);
       params.push(`%${filters.search.toLowerCase()}%`);
       idx++;
     }
 
-    const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
-    const limit = filters?.limit || 200;
+    const where = 'WHERE ' + conditions.join(' AND ');
+    const limit = Math.min(Number(filters?.limit) || 200, 500);
     params.push(limit);
 
-    const query = `
-      SELECT o.id, o.branch_id, COALESCE(b.name, 'Branch') AS branch_name,
-             o.cashier_id, o.customer_id, o.order_state, o.payment_method, o.customer_tier,
-             o.subtotal, o.discount_total, o.tax_total, o.grand_total,
-             o.receipt_text, o.created_at,
-             COALESCE(
-               json_agg(
-                 json_build_object(
-                   'sku', li.sku,
-                   'name', li.product_name,
-                   'qty', li.qty,
-                   'unitPrice', li.unit_price
-                 ) ORDER BY li.id
-               ) FILTER (WHERE li.id IS NOT NULL),
-               '[]'::json
-             ) AS items
-      FROM orders o
-      LEFT JOIN branches b ON b.id = o.branch_id
-      LEFT JOIN order_line_items li ON li.order_id = o.id
-      ${where}
-      GROUP BY o.id, b.name
-      ORDER BY o.created_at DESC
-      LIMIT $${idx}`;
-
-    const res = await this.client.query(query, params);
+    const res = await this.client.query(
+      `SELECT o.id, o.branch_id, COALESCE(b.name, 'Branch') AS branch_name,
+              o.cashier_id, o.cashier_name, o.customer_id, o.order_state, o.payment_method, o.customer_tier,
+              o.subtotal, o.discount_total, o.tax_total, o.grand_total,
+              o.receipt_text, o.created_at,
+              COALESCE(
+                json_agg(json_build_object(
+                  'sku', li.sku, 'name', li.product_name, 'qty', li.qty,
+                  'unitPrice', li.unit_price, 'lineTotal', li.line_total
+                ) ORDER BY li.id) FILTER (WHERE li.id IS NOT NULL),
+                '[]'::json
+              ) AS items
+       FROM orders o
+       LEFT JOIN branches b ON b.id = o.branch_id AND b.tenant_id = o.tenant_id
+       LEFT JOIN order_line_items li ON li.order_id = o.id AND li.tenant_id = o.tenant_id
+       ${where}
+       GROUP BY o.id, b.name
+       ORDER BY o.created_at DESC
+       LIMIT $${idx}`,
+      params
+    );
     return res.rows;
   }
 
   async getDashboard(branchId?: string): Promise<any> {
-    const conditions = [`order_state = 'COMPLETED'`];
-    const weeklyConditions = [`order_state = 'COMPLETED'`];
-    const params: any[] = [];
+    const conditions = [`tenant_id = $1`, `order_state = 'COMPLETED'`];
+    const weeklyConditions = [`tenant_id = $1`, `order_state = 'COMPLETED'`];
+    const params: any[] = [this.tenantId];
 
     if (branchId && branchId !== 'ALL') {
-      conditions.push(`branch_id = $1`);
-      weeklyConditions.push(`branch_id = $1`);
+      conditions.push(`branch_id = $2`);
+      weeklyConditions.push(`branch_id = $2`);
       params.push(branchId);
     }
 
     conditions.push(`created_at >= date_trunc('day', NOW())`);
     weeklyConditions.push(`created_at >= NOW() - INTERVAL '7 days'`);
 
-    const res = await this.client.query(
-      `SELECT
-         COUNT(*)::int                             AS order_count,
-         COALESCE(SUM(grand_total), 0)::numeric    AS total_revenue,
-         COALESCE(SUM(discount_total), 0)::numeric AS total_discounts,
-         COALESCE(SUM(tax_total), 0)::numeric      AS total_tax,
-         COALESCE(AVG(grand_total), 0)::numeric    AS avg_order_value,
-         COALESCE(SUM(grand_total - tax_total - discount_total), 0)::numeric AS gross_sales
-       FROM orders
-       WHERE ${conditions.join(' AND ')}`,
-      params
-    );
+    const [today, weekly, top, low] = await Promise.all([
+      this.client.query(
+        `SELECT COUNT(*)::int AS order_count,
+                COALESCE(SUM(grand_total),0)::numeric AS total_revenue,
+                COALESCE(SUM(discount_total),0)::numeric AS total_discounts,
+                COALESCE(SUM(tax_total),0)::numeric AS total_tax,
+                COALESCE(AVG(grand_total),0)::numeric AS avg_order_value,
+                COALESCE(SUM(grand_total - tax_total),0)::numeric AS gross_sales
+         FROM orders WHERE ${conditions.join(' AND ')}`,
+        params
+      ),
+      this.client.query(
+        `SELECT to_char(date_trunc('day', created_at),'Dy') AS day,
+                COALESCE(SUM(grand_total),0)::numeric AS revenue
+         FROM orders WHERE ${weeklyConditions.join(' AND ')}
+         GROUP BY date_trunc('day', created_at)
+         ORDER BY date_trunc('day', created_at)`,
+        params
+      ),
+      this.client.query(
+        `SELECT li.product_name AS name, li.sku, SUM(li.qty)::int AS qty,
+                SUM(li.line_total)::numeric AS revenue
+         FROM order_line_items li
+         JOIN orders o ON o.id=li.order_id AND o.tenant_id=li.tenant_id
+         WHERE li.tenant_id=$1 AND o.order_state='COMPLETED'
+           AND o.created_at >= NOW() - INTERVAL '30 days'
+         GROUP BY li.product_name, li.sku
+         ORDER BY qty DESC LIMIT 5`,
+        [this.tenantId]
+      ),
+      this.client.query(
+        `SELECT p.name, p.sku, b.name AS branch_name,
+                COALESCE(il.qty_on_hand,0)::int AS qty_on_hand,
+                COALESCE(il.reorder_threshold,5)::int AS reorder_threshold
+         FROM products p
+         JOIN inventory_levels il ON il.product_id=p.id AND il.tenant_id=p.tenant_id
+         JOIN branches b ON b.id=il.branch_id AND b.tenant_id=il.tenant_id
+         WHERE p.tenant_id=$1 AND p.is_active=TRUE
+           AND COALESCE(il.qty_on_hand,0) <= COALESCE(il.reorder_threshold,5)
+         ORDER BY qty_on_hand ASC LIMIT 8`,
+        [this.tenantId]
+      ),
+    ]);
 
-    const weekly = await this.client.query(
-      `SELECT
-         to_char(date_trunc('day', created_at), 'Dy') AS day,
-         COALESCE(SUM(grand_total), 0)::numeric        AS revenue
-       FROM orders
-       WHERE ${weeklyConditions.join(' AND ')}
-       GROUP BY date_trunc('day', created_at)
-       ORDER BY date_trunc('day', created_at)`,
-      params
-    );
-
-    return { today: res.rows[0], weekly: weekly.rows };
+    return {
+      today: today.rows[0],
+      weekly: weekly.rows,
+      topProducts: top.rows,
+      lowStock: low.rows,
+    };
   }
 }

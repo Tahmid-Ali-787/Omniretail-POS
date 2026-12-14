@@ -28,10 +28,12 @@ export interface ProductRecord {
 export interface IProductRepository {
   getBranches(): Promise<{ id: string; name: string }[]>;
   findByBranch(branchId: string): Promise<ProductRecord[]>;
+  findById(productId: string): Promise<ProductRecord | null>;
   findBySku(sku: string, branchId: string): Promise<ProductRecord | null>;
   findByBarcode(barcode: string, branchId: string): Promise<ProductRecord | null>;
   getProductBranchStock(productId: string): Promise<BranchStockInfo[]>;
   deductStock(branchId: string, productIdOrSku: string, qty: number): Promise<{ remainingQty: number; belowThreshold: boolean }>;
+  getStockForUpdate(branchId: string, productId: string): Promise<{ qtyOnHand: number; reorderThreshold: number } | null>;
   markSerialSold(serialImei: string, warrantyMonths?: number, productId?: string, branchId?: string): Promise<string>;
   restockProduct(branchId: string, productId: string, qty: number): Promise<{ newQty: number }>;
   assignBarcode(productId: string, barcode: string, source: string): Promise<void>;
@@ -40,6 +42,7 @@ export interface IProductRepository {
   createProduct(data: CreateProductData): Promise<ProductRecord>;
   createInventoryLevel(branchId: string, productId: string, qty: number): Promise<void>;
   updateProduct(productId: string, data: UpdateProductData): Promise<ProductRecord>;
+  archiveProduct(productId: string): Promise<void>;
 }
 
 export interface BarcodeFilters {

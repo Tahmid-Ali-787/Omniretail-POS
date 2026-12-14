@@ -2,25 +2,24 @@ import { PoolClient } from 'pg';
 import { IBarcodeRepository, BarcodeStats } from '../../domain/repositories/IBarcodeRepository';
 
 export class PostgresBarcodeRepository implements IBarcodeRepository {
-  constructor(private client: PoolClient) {}
+  constructor(private client: PoolClient, private tenantId: string) {}
 
   async getNextNumber(tenantId: string): Promise<number> {
-    // Atomic increment — safe under concurrent requests
+    if (tenantId !== this.tenantId) throw new Error('Tenant mismatch.');
     const res = await this.client.query(
       `UPDATE barcode_sequences
        SET last_number = last_number + 1
        WHERE tenant_id = $1
        RETURNING last_number`,
-      [tenantId]
+      [this.tenantId]
     );
     if (res.rows.length === 0) {
-      // Create sequence row if missing (first-time tenant)
       const ins = await this.client.query(
         `INSERT INTO barcode_sequences (tenant_id, last_number)
          VALUES ($1, 1)
          ON CONFLICT (tenant_id) DO UPDATE SET last_number = barcode_sequences.last_number + 1
          RETURNING last_number`,
-        [tenantId]
+        [this.tenantId]
       );
       return Number(ins.rows[0].last_number);
     }
@@ -29,8 +28,9 @@ export class PostgresBarcodeRepository implements IBarcodeRepository {
 
   async findByBarcode(barcode: string): Promise<{ productId: string; name: string; sku: string } | null> {
     const res = await this.client.query(
-      `SELECT id AS product_id, name, sku FROM products WHERE barcode = $1 LIMIT 1`,
-      [barcode]
+      `SELECT id AS product_id, name, sku FROM products
+       WHERE barcode=$1 AND tenant_id=$2 LIMIT 1`,
+      [barcode, this.tenantId]
     );
     if (res.rows.length === 0) return null;
     return { productId: res.rows[0].product_id, name: res.rows[0].name, sku: res.rows[0].sku };
@@ -40,12 +40,13 @@ export class PostgresBarcodeRepository implements IBarcodeRepository {
     const res = await this.client.query(
       `SELECT
          COUNT(*)::int AS total_products,
-         COUNT(CASE WHEN barcode IS NOT NULL AND barcode != '' THEN 1 END)::int AS with_barcode,
+         COUNT(CASE WHEN barcode IS NOT NULL AND barcode <> '' THEN 1 END)::int AS with_barcode,
          COUNT(CASE WHEN barcode IS NULL OR barcode = '' THEN 1 END)::int AS without_barcode,
          COUNT(CASE WHEN barcode_source = 'INTERNAL' THEN 1 END)::int AS internal_barcodes,
          COUNT(CASE WHEN barcode_source = 'MANUFACTURER' THEN 1 END)::int AS manufacturer_barcodes,
          COUNT(CASE WHEN barcode_source = 'MANUAL' THEN 1 END)::int AS manual_barcodes
-       FROM products`
+       FROM products WHERE tenant_id=$1`,
+      [this.tenantId]
     );
     const r = res.rows[0];
     return {
