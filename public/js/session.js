@@ -52,25 +52,31 @@
     return permissions().indexOf(permission) !== -1;
   }
 
-  async function rawFetch(path, opts) {
-    var options = Object.assign({}, opts || {});
+  function normalizeBody(options) {
     options.headers = Object.assign({}, options.headers || {});
-    if (options.body && typeof options.body !== 'string') {
+    if (options.body && typeof options.body !== 'string' && !(options.body instanceof FormData)) {
       options.body = JSON.stringify(options.body);
-      options.headers['Content-Type'] = 'application/json';
+      options.headers['Content-Type'] = options.headers['Content-Type'] || 'application/json';
+    } else if (typeof options.body === 'string') {
+      // Tolerate callers that pre-stringify JSON.
+      var t = options.body.trim();
+      if ((t.startsWith('{') || t.startsWith('[')) && !options.headers['Content-Type']) {
+        options.headers['Content-Type'] = 'application/json';
+      }
     }
+    return options;
+  }
+
+  async function rawFetch(path, opts) {
+    var options = normalizeBody(Object.assign({}, opts || {}));
     return fetch(path.indexOf('/api/') === 0 ? path : API + path, options);
   }
 
   async function fetchWithAuth(path, opts, retried) {
     var options = Object.assign({}, opts || {});
-    options.headers = Object.assign({}, options.headers || {});
     var token = accessToken();
-    if (token) options.headers.Authorization = 'Bearer ' + token;
-    if (options.body && typeof options.body !== 'string') {
-      options.body = JSON.stringify(options.body);
-      options.headers['Content-Type'] = 'application/json';
-    }
+    if (token) options.headers = Object.assign({}, options.headers || {}, { Authorization: 'Bearer ' + token });
+    options = normalizeBody(options);
     var response = await fetch(API + path, options);
     if (response.status === 401 && !retried && tokens() && tokens().refreshToken) {
       var refreshed = await refresh();

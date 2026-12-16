@@ -78,35 +78,37 @@ exports.shopRouter.get('/products', (0, authMiddleware_1.requirePermission)('pro
 }));
 exports.shopRouter.post('/products', (0, authMiddleware_1.requirePermission)('products.create'), (0, errorHandler_1.asyncHandler)(async (req, res) => {
     const tid = tenant(req);
-    const { sku, name } = req.body || {};
+    const body = req.body || {};
+    const sku = String(body.sku ?? body.SKU ?? body.productSku ?? '').trim();
+    const name = String(body.name ?? body.productName ?? body.title ?? '').trim();
     if (!sku || !name)
-        throw new pool_1.HttpError(400, 'sku and name are required.');
-    if (String(sku).length > 80)
+        throw new pool_1.HttpError(400, 'Product name and SKU are required.');
+    if (sku.length > 80)
         throw new pool_1.HttpError(400, 'SKU is too long.');
-    const basePrice = Number(req.body.basePrice) || 0;
-    const costPrice = Number(req.body.costPrice) || 0;
+    const basePrice = Number(body.basePrice ?? body.price ?? body.sellingPrice) || 0;
+    const costPrice = Number(body.costPrice ?? body.cost) || 0;
     if (basePrice < 0 || costPrice < 0)
         throw new pool_1.HttpError(400, 'Prices cannot be negative.');
-    const branchId = req.body.branchId && (0, pool_1.isUuid)(req.body.branchId) ? req.body.branchId : await defaultBranchId(tid);
+    const branchId = body.branchId && (0, pool_1.isUuid)(body.branchId) ? body.branchId : await defaultBranchId(tid);
     const product = await UnitOfWork_1.UnitOfWork.execute(tid, async (uow) => {
         const created = await uow.products.createProduct({
             tenantId: tid,
-            sku: String(sku).trim(),
-            barcode: req.body.barcode ? String(req.body.barcode).trim() : undefined,
-            barcodeSource: req.body.barcodeSource,
-            name: String(name).trim(),
-            productType: req.body.productType || 'STANDARD',
+            sku,
+            barcode: body.barcode ? String(body.barcode).trim() : undefined,
+            barcodeSource: body.barcodeSource,
+            name,
+            productType: String(body.productType || body.type || 'STANDARD').toUpperCase(),
             basePrice,
             costPrice,
-            category: req.body.category || 'General',
-            iconEmoji: req.body.iconEmoji || '📦',
+            category: String(body.category || 'General').trim() || 'General',
+            iconEmoji: String(body.iconEmoji || body.icon || '📦').trim() || '📦',
         });
         if (!created.barcode) {
             const barcode = await BarcodeService_1.BarcodeService.assignToProduct(tid, created.id, null, 'INTERNAL', uow);
             created.barcode = barcode;
             created.barcodeSource = 'INTERNAL';
         }
-        const stock = Math.max(0, Number(req.body.initialStock) || 0);
+        const stock = Math.max(0, Number(body.initialStock ?? body.stock ?? body.qty) || 0);
         if (branchId && stock > 0) {
             await uow.products.createInventoryLevel(branchId, created.id, stock);
             created.qtyOnHand = stock;
@@ -357,6 +359,15 @@ exports.shopRouter.post('/employees', (0, authMiddleware_1.requirePermission)('e
 }));
 exports.shopRouter.patch('/employees/:id', (0, authMiddleware_1.requirePermission)('employees.update'), (0, errorHandler_1.asyncHandler)(async (req, res) => {
     res.json(await TenantService_1.TenantService.updateEmployee(tenant(req), { userId: req.auth.userId, role: req.auth.role }, req.params.id, req.body || {}));
+}));
+exports.shopRouter.post('/employees/:id/approve', (0, authMiddleware_1.requirePermission)('employees.update'), (0, errorHandler_1.asyncHandler)(async (req, res) => {
+    res.json(await TenantService_1.TenantService.setMembershipStatus(tenant(req), { userId: req.auth.userId, role: req.auth.role }, req.params.id, 'ACTIVE', req.body?.branchId || null));
+}));
+exports.shopRouter.post('/employees/:id/reject', (0, authMiddleware_1.requirePermission)('employees.update'), (0, errorHandler_1.asyncHandler)(async (req, res) => {
+    res.json(await TenantService_1.TenantService.setMembershipStatus(tenant(req), { userId: req.auth.userId, role: req.auth.role }, req.params.id, 'REJECTED'));
+}));
+exports.shopRouter.post('/employees/:id/suspend', (0, authMiddleware_1.requirePermission)('employees.update'), (0, errorHandler_1.asyncHandler)(async (req, res) => {
+    res.json(await TenantService_1.TenantService.setMembershipStatus(tenant(req), { userId: req.auth.userId, role: req.auth.role }, req.params.id, 'SUSPENDED'));
 }));
 exports.shopRouter.get('/shop/settings', (0, authMiddleware_1.requirePermission)('settings.view'), (0, errorHandler_1.asyncHandler)(async (req, res) => {
     const profile = await TenantService_1.TenantService.profile(tenant(req));

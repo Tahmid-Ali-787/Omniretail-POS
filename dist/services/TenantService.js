@@ -9,7 +9,7 @@ const SHOP_ROLE_VALUES = ['TENANT_OWNER', 'STORE_MANAGER', 'CASHIER', 'INVENTORY
 class TenantService {
     static async profile(tenantId) {
         const [tenant, settings, subscription, counts] = await Promise.all([
-            (0, pool_1.platformQuery)('SELECT id, name, vertical, tier, status, slug, owner_name, owner_email, phone, created_at FROM tenants WHERE id=$1', [tenantId]),
+            (0, pool_1.platformQuery)('SELECT id, name, vertical, tier, status, slug, shop_code, owner_name, owner_email, phone, created_at FROM tenants WHERE id=$1', [tenantId]),
             (0, pool_1.platformQuery)('SELECT * FROM tenant_settings WHERE tenant_id=$1', [tenantId]),
             (0, pool_1.platformQuery)('SELECT * FROM subscriptions WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 1', [tenantId]),
             (0, pool_1.platformQuery)(`SELECT
@@ -83,7 +83,7 @@ class TenantService {
         const r = await (0, pool_1.platformQuery)(`SELECT u.id AS user_id, u.email, u.full_name, u.status AS user_status, u.last_login_at,
               u.manager_pin_hash IS NOT NULL AS has_manager_pin,
               m.id AS membership_id, m.role, m.branch_id, m.status AS membership_status,
-              m.permissions, m.created_at,
+              m.permissions, m.created_at, m.updated_at,
               b.name AS branch_name
        FROM tenant_memberships m
        JOIN users u ON u.id=m.user_id
@@ -283,6 +283,47 @@ class TenantService {
     }
     static async listPermissions() {
         return { shopRoles: permissions_1.SHOP_ROLES };
+    }
+    static async setMembershipStatus(tenantId, actor, membershipId, status, branchId) {
+        if (!(0, pool_1.isUuid)(membershipId))
+            throw new pool_1.HttpError(400, 'Invalid membership id.');
+        const existing = await (0, pool_1.platformQuery)(`SELECT m.*, u.email, u.full_name FROM tenant_memberships m
+       JOIN users u ON u.id=m.user_id WHERE m.id=$1 AND m.tenant_id=$2`, [membershipId, tenantId]);
+        const membership = existing.rows[0];
+        if (!membership)
+            throw new pool_1.HttpError(404, 'Membership not found in this shop.');
+        if (membership.role === 'TENANT_OWNER')
+            throw new pool_1.HttpError(400, 'Owner membership cannot be changed here.');
+        if (branchId) {
+            const branch = await (0, pool_1.platformQuery)('SELECT id FROM branches WHERE id=$1 AND tenant_id=$2', [branchId, tenantId]);
+            if (!branch.rows[0])
+                throw new pool_1.HttpError(400, 'Branch does not belong to this shop.');
+        }
+        const allowed = ['ACTIVE', 'SUSPENDED', 'PENDING', 'REJECTED'];
+        if (!allowed.includes(membership.status))
+            throw new pool_1.HttpError(400, 'Unsupported membership status.');
+        if (membership.status === status)
+            return { membershipId, status, updated: false };
+        await (0, pool_1.withPlatformTransaction)(async (client) => {
+            await client.query(`UPDATE tenant_memberships SET status=$1, branch_id=COALESCE($2, branch_id), updated_at=NOW()
+         WHERE id=$3 AND tenant_id=$4`, [status, branchId || null, membershipId, tenantId]);
+            await client.query(`INSERT INTO notifications (tenant_id, user_id, type, title, body)
+         VALUES ($1,$2,$3,$4,$5)`, [tenantId, membership.user_id,
+                status === 'ACTIVE' ? 'STAFF_ACCESS_APPROVED' : status === 'REJECTED' ? 'STAFF_ACCESS_REJECTED' : 'STAFF_ACCESS_UPDATED',
+                status === 'ACTIVE' ? 'Shop access approved' : status === 'REJECTED' ? 'Shop access request rejected' : 'Shop access updated',
+                status === 'ACTIVE'
+                    ? 'Your access request was approved. You can now sign in to the shop.'
+                    : status === 'REJECTED'
+                        ? 'Your access request was rejected by the shop owner/manager.'
+                        : 'Your shop access status was updated.']);
+            await AuditService_1.AuditService.record({
+                tenantId, userId: actor.userId, actionType: status === 'ACTIVE' ? 'STAFF_JOIN_APPROVED' : status === 'REJECTED' ? 'STAFF_JOIN_REJECTED' : 'EMPLOYEE_STATUS_UPDATED',
+                entityId: membership.user_id,
+                payload: { membershipId, email: membership.email, status, branchId: branchId || null },
+                context: 'TENANT',
+            }, client);
+        });
+        return { membershipId, status, updated: true };
     }
 }
 exports.TenantService = TenantService;

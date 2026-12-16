@@ -220,13 +220,36 @@
     },
 
     '/login': function () {
-      return '<div class="wrap auth-wrap"><div class="auth-side"><span class="eyebrow">Welcome back</span><h1>Sign in to your shop or the platform console.</h1><p class="muted">One login for owners, managers, cashiers, inventory clerks and platform administrators.</p><ul><li>Sessions are scoped to one context at a time</li><li>Switch between shop and platform without sharing credentials</li><li>Failed sign-ins are rate limited</li></ul></div>' +
+      var role = new URLSearchParams(location.search).get('role') || 'owner';
+      var isStaff = role === 'staff';
+      return '<div class="wrap auth-wrap"><div class="auth-side"><span class="eyebrow">Welcome back</span><h1>Sign in to your shop or the platform console.</h1><p class="muted">Choose how you want to sign in. Staff accounts (cashier/manager/inventory) must be approved by the shop owner before access is granted.</p><ul><li>Owner/admin sign-in uses your account email and password</li><li>Cashier/manager sign-in uses the same account after owner approval</li><li>Sessions are scoped to one context and rate limited</li></ul></div>' +
         '<form class="form-card" id="loginForm" novalidate><h2>Sign in</h2><p class="sub">Use the email and password for your account.</p><div id="loginMsg"></div>' +
+        '<div class="field"><label for="lRole">Sign in as</label><select id="lRole">' +
+          '<option value="owner"' + (!isStaff?' selected':'') + '>Shop owner / admin</option>' +
+          '<option value="staff"' + (isStaff?' selected':'') + '>Cashier / Manager / Staff</option>' +
+        '</select><div class="hint" id="lRoleHint">' + (isStaff ? 'Staff accounts need shop owner approval after joining with a Shop ID.' : 'Owners and platform admins sign in here.') + '</div></div>' +
         '<div class="field"><label for="lEmail">Email</label><input id="lEmail" type="email" autocomplete="username" required></div>' +
         '<div class="field"><label for="lPassword">Password</label><input id="lPassword" type="password" autocomplete="current-password" required></div>' +
         '<button class="primary" type="submit">Sign in</button>' +
         '<p class="form-foot"><a href="/forgot-password">Forgot your password?</a></p>' +
-        '<p class="form-foot">New here? <a href="/register">Create a shop</a></p></form></div>';
+        '<p class="form-foot">New shop owner? <a href="/register">Create a shop</a></p>' +
+        '<p class="form-foot">Cashier/manager joining a shop? <a href="/join">Create staff account with Shop ID</a></p></form></div>';
+    },
+
+    '/join': function () {
+      var params = new URLSearchParams(location.search);
+      var code = params.get('code') || '';
+      var role = params.get('role') || 'CASHIER';
+      return '<div class="wrap auth-wrap"><div class="auth-side"><span class="eyebrow">Join a shop</span><h1>Create a staff account with your shop\'s unique ID.</h1><p class="muted">Cashiers, managers, and inventory clerks can create an account, but they cannot access the shop until the owner approves the request inside the app.</p><ul><li>Ask the shop owner for the Shop ID (shown in Shop Settings)</li><li>Create your account with your name, email, password, and role</li><li>Owner approves you in Employees &gt; Pending requests</li><li>After approval, sign in as Cashier / Manager / Staff</li></ul></div>' +
+        '<form class="form-card" id="joinForm" novalidate><h2>Staff account request</h2><p class="sub">Your access will stay pending until the shop owner approves it.</p><div id="joinMsg"></div>' +
+        '<div class="field"><label for="jShopCode">Shop ID *</label><input id="jShopCode" required placeholder="e.g. SHOP-1A2B3C4D" value="' + esc(code) + '" autocomplete="off"><div class="hint">This is the unique ID of the shop you want to join.</div></div>' +
+        '<div class="field"><label for="jName">Full name</label><input id="jName" required autocomplete="name"></div>' +
+        '<div class="row2"><div class="field"><label for="jEmail">Email</label><input id="jEmail" type="email" required autocomplete="email"></div><div class="field"><label for="jRole">Role</label><select id="jRole"><option value="CASHIER"' + (role==='CASHIER'?' selected':'') + '>Cashier</option><option value="STORE_MANAGER"' + (role==='STORE_MANAGER'?' selected':'') + '>Store manager</option><option value="INVENTORY_CLERK"' + (role==='INVENTORY_CLERK'?' selected':'') + '>Inventory clerk</option></select></div></div>' +
+        '<div class="field"><label for="jPassword">Password</label><input id="jPassword" type="password" required autocomplete="new-password"><div class="hint">At least 10 characters with upper and lower case, a number and a symbol.</div></div>' +
+        '<div class="field"><label for="jPassword2">Confirm password</label><input id="jPassword2" type="password" required autocomplete="new-password"></div>' +
+        '<button class="primary" type="submit">Request access</button>' +
+        '<p class="form-foot">Already approved? <a href="/login?role=staff">Sign in as staff</a></p>' +
+        '<p class="form-foot">Shop owner? <a href="/register">Create a shop</a> or <a href="/login">sign in</a></p></form></div>';
     },
 
     '/register': function () {
@@ -282,6 +305,7 @@
       '/about': 'About — OmniRetail', '/contact': 'Contact — OmniRetail',
       '/privacy': 'Privacy — OmniRetail', '/terms': 'Terms — OmniRetail',
       '/login': 'Sign in — OmniRetail', '/register': 'Create your shop — OmniRetail',
+      '/join': 'Join a shop — OmniRetail',
       '/forgot-password': 'Reset your password — OmniRetail', '/reset-password': 'Choose a new password — OmniRetail',
     };
     document.title = titles[page] || 'OmniRetail';
@@ -298,8 +322,17 @@
   function bindForm() {
     var login = document.getElementById('loginForm');
     if (login) login.addEventListener('submit', onLogin);
+    var roleSel = document.getElementById('lRole');
+    if (roleSel) roleSel.addEventListener('change', function () {
+      var hint = document.getElementById('lRoleHint');
+      if (hint) hint.textContent = roleSel.value === 'staff'
+        ? 'Staff accounts need shop owner approval after joining with a Shop ID.'
+        : 'Owners and platform admins sign in here.';
+    });
     var reg = document.getElementById('registerForm');
     if (reg) reg.addEventListener('submit', onRegister);
+    var join = document.getElementById('joinForm');
+    if (join) join.addEventListener('submit', onJoin);
     var forgot = document.getElementById('forgotForm');
     if (forgot) forgot.addEventListener('submit', onForgot);
     var reset = document.getElementById('resetForm');
@@ -366,6 +399,32 @@
       location.href = '/app';
     } catch (err) {
       show('registerMsg', err.message, 'err');
+      btn.disabled = false;
+    }
+  }
+
+  async function onJoin(event) {
+    event.preventDefault();
+    var password = document.getElementById('jPassword').value;
+    if (password !== document.getElementById('jPassword2').value) return show('joinMsg', 'Passwords do not match.', 'err');
+    var body = {
+      shopCode: document.getElementById('jShopCode').value.trim(),
+      fullName: document.getElementById('jName').value.trim(),
+      email: document.getElementById('jEmail').value.trim(),
+      role: document.getElementById('jRole').value,
+      password: password,
+    };
+    var btn = event.target.querySelector('button[type=submit]');
+    btn.disabled = true;
+    show('joinMsg', 'Creating your staff account...', 'info');
+    try {
+      var data = await api('/auth/register-staff', { method: 'POST', body: body });
+      show('joinMsg', (data.message || 'Request submitted.') + ' Shop: ' + esc((data.shop && data.shop.name) || '') + (data.shop && data.shop.shopCode ? ' (' + esc(data.shop.shopCode) + ')' : '') + '. You can sign in after the owner approves you.', 'ok');
+      event.target.reset();
+      document.getElementById('jShopCode').value = body.shopCode;
+      btn.disabled = false;
+    } catch (err) {
+      show('joinMsg', err.message, 'err');
       btn.disabled = false;
     }
   }

@@ -29,6 +29,29 @@ authRouter.post('/register', asyncHandler(async (req, res) => {
   res.status(201).json(result);
 }));
 
+authRouter.post('/register-staff', asyncHandler(async (req, res) => {
+  const result = await AuthService.registerStaffJoin({
+    fullName: req.body?.fullName || req.body?.name,
+    email: req.body?.email,
+    password: req.body?.password,
+    shopCode: req.body?.shopCode || req.body?.shopId,
+    role: req.body?.role,
+  }, meta(req));
+  res.status(201).json(result);
+}));
+
+authRouter.get('/shop-lookup', asyncHandler(async (req, res) => {
+  res.json(await AuthService.lookupShopByCode(String(req.query.code || req.query.shopCode || '')));
+}));
+
+authRouter.post('/join-shop', authenticateJwt, asyncHandler(async (req: AuthRequest, res) => {
+  res.status(201).json(await AuthService.requestJoinForExistingUser({
+    userId: req.auth!.userId,
+    shopCode: req.body?.shopCode || req.body?.shopId,
+    role: req.body?.role,
+  }, meta(req)));
+}));
+
 authRouter.post('/refresh', asyncHandler(async (req, res) => {
   const tokens = await AuthService.refresh(req.body?.refreshToken, meta(req));
   res.json(tokens);

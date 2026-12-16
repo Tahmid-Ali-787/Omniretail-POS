@@ -86,7 +86,7 @@ app.use(express.static(publicDir, { index: false, extensions: ['html'] }));
 
 const SITE_ROUTES = [
   '/', '/features', '/how-it-works', '/pricing', '/about', '/contact',
-  '/privacy', '/terms', '/login', '/register', '/forgot-password', '/reset-password',
+  '/privacy', '/terms', '/login', '/register', '/join', '/forgot-password', '/reset-password',
 ];
 for (const route of SITE_ROUTES) {
   app.get(route, (_req, res) => res.sendFile(path.join(publicDir, 'site.html')));

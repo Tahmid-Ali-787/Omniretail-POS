@@ -1568,55 +1568,61 @@ function escHtml(s){
    â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 function addProductModal(){
   modal(`<h2>Add New Product</h2>
+  <form id="addProductForm" onsubmit="event.preventDefault();createProduct();" style="margin:0">
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px">
-    <div><label class="crumb">Product name *</label><input class="inp" id="npName" placeholder="e.g. Coca-Cola 500ml" style="width:100%"></div>
-    <div><label class="crumb">SKU *</label><input class="inp" id="npSku" placeholder="e.g. COKE-500" style="width:100%"></div>
-    <div><label class="crumb">Category</label><input class="inp" id="npCat" value="General" style="width:100%"></div>
-    <div><label class="crumb">Type</label><select class="inp" id="npType" style="width:100%"><option>STANDARD</option><option>SERIALIZED</option><option>MATRIX</option><option>BUNDLE</option><option>TRADE_IN</option></select></div>
-    <div><label class="crumb">Cost price</label><input class="inp" id="npCost" type="number" step="0.01" value="0" style="width:100%"></div>
-    <div><label class="crumb">Selling price</label><input class="inp" id="npPrice" type="number" step="0.01" value="0" style="width:100%"></div>
-    <div><label class="crumb">Initial stock (${getBranchName()})</label><input class="inp" id="npStock" type="number" value="10" style="width:100%"></div>
-    <div><label class="crumb">Emoji icon</label><input class="inp" id="npIcon" value="ðŸ“¦" style="width:100%"></div>
+    <div><label class="crumb">Product name *</label><input class="inp" id="npName" name="name" required placeholder="e.g. Coca-Cola 500ml" style="width:100%"></div>
+    <div><label class="crumb">SKU *</label><input class="inp" id="npSku" name="sku" required placeholder="e.g. COKE-500" style="width:100%"></div>
+    <div><label class="crumb">Category</label><input class="inp" id="npCat" name="category" value="General" style="width:100%"></div>
+    <div><label class="crumb">Type</label><select class="inp" id="npType" name="productType" style="width:100%"><option value="STANDARD">STANDARD</option><option value="SERIALIZED">SERIALIZED</option><option value="MATRIX">MATRIX</option><option value="BUNDLE">BUNDLE</option><option value="TRADE_IN">TRADE_IN</option></select></div>
+    <div><label class="crumb">Cost price</label><input class="inp" id="npCost" name="costPrice" type="number" step="0.01" min="0" value="0" style="width:100%"></div>
+    <div><label class="crumb">Selling price</label><input class="inp" id="npPrice" name="basePrice" type="number" step="0.01" min="0" value="0" style="width:100%"></div>
+    <div><label class="crumb">Initial stock (${getBranchName()})</label><input class="inp" id="npStock" name="initialStock" type="number" min="0" value="10" style="width:100%"></div>
+    <div><label class="crumb">Emoji icon</label><input class="inp" id="npIcon" name="iconEmoji" value="📦" style="width:100%"></div>
     <div style="grid-column:span 2">
       <label class="crumb">Barcode (leave blank for automatic Code 128)</label>
-      <input class="inp" id="npBarcode" placeholder="Leave empty for auto-generated POS barcode, or enter manufacturer code" style="width:100%">
+      <input class="inp" id="npBarcode" name="barcode" placeholder="Leave empty for auto-generated POS barcode, or enter manufacturer code" style="width:100%">
     </div>
   </div>
   <div style="display:flex;gap:8px;margin-top:14px">
-    <button class="btn" onclick="closeModal()">Cancel</button>
-    <button class="btn p" style="flex:1" onclick="createProduct()">Create Product</button>
-  </div>`);
+    <button type="button" class="btn" onclick="closeModal()">Cancel</button>
+    <button type="submit" class="btn p" style="flex:1">Create Product</button>
+  </div>
+  </form>`);
+  setTimeout(()=>{ try{ document.getElementById('npName')?.focus(); }catch(e){} }, 30);
 }
 
 async function createProduct(){
-  const name=$('npName').value.trim(), sku=$('npSku').value.trim();
+  const nameEl=document.getElementById('npName');
+  const skuEl=document.getElementById('npSku');
+  const name=(nameEl?nameEl.value:'').trim();
+  const sku=(skuEl?skuEl.value:'').trim();
   if(!name||!sku)return toast('Name and SKU are required',1);
   if(!S.useApi)return toast('Connect to database to create products',1);
   try{
     const body={
       sku,name,
-      productType:$('npType').value,
-      basePrice:Number($('npPrice').value)||0,
-      costPrice:Number($('npCost').value)||0,
-      category:$('npCat').value||'General',
-      iconEmoji:$('npIcon').value||'ðŸ“¦',
-      barcode:$('npBarcode').value.trim()||undefined,
+      productType:document.getElementById('npType')?.value||'STANDARD',
+      basePrice:Number(document.getElementById('npPrice')?.value)||0,
+      costPrice:Number(document.getElementById('npCost')?.value)||0,
+      category:(document.getElementById('npCat')?.value||'General').trim()||'General',
+      iconEmoji:document.getElementById('npIcon')?.value||'📦',
+      barcode:(document.getElementById('npBarcode')?.value||'').trim()||undefined,
       branchId:BRANCH,
-      initialStock:Number($('npStock').value)||0
+      initialStock:Number(document.getElementById('npStock')?.value)||0
     };
     const r=await apiFetch('/products',{method:'POST',body:JSON.stringify(body)});
-    const d=await r.json();
-    if(!r.ok)throw new Error(d.error);
-    toast(`âœ“ Product created: ${d.product.name} (Barcode: ${d.product.barcode})`);
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.error||d.message||('Could not create product (HTTP '+r.status+')'));
+    toast(`Product created: ${d.product?.name||name} (Barcode: ${d.product?.barcode||'n/a'})`);
     closeModal();
     await loadProducts();
     renderBarcodeDashboard();
-  }catch(e){toast(e.message,1);}
+  }catch(e){toast(e.message||'Could not create product',1);}
 }
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-   â”€â”€ REPORTS â”€â”€
-   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ─────────────────────────────────────────────────────────────
+   ── REPORTS ──
+   ───────────────────────────────────────────────────────────── */
 async function renderReports(){
   const el=$('v-reports');
   el.innerHTML='<div class="card"><div class="empty">Loading reports?</div></div>';
@@ -1869,17 +1875,49 @@ async function submitCustomer(){
 }
 
 async function renderEmployees(){
-  const el=$('v-emp'); if(!el)return; el.innerHTML='<div class="card"><div class="empty">Loading employees?</div></div>';
+  const el=$('v-emp'); if(!el)return; el.innerHTML='<div class="card"><div class="empty">Loading employees...</div></div>';
   try{
-    const [eRes,bRes]=await Promise.all([apiFetch('/employees'), apiFetch('/branches')]);
+    const [eRes,bRes,profileRes]=await Promise.all([apiFetch('/employees'), apiFetch('/branches'), apiFetch('/shop/profile').catch(()=>null)]);
     const rows=(await eRes.json()).employees||[]; const branches=(await bRes.json()).branches||[];
-    el.innerHTML=`<div style="display:flex;gap:10px;margin-bottom:12px;align-items:center"><h3 style="margin:0">Employees & roles</h3><div class="sp"></div>${can('employees.create')?'<button class="btn p" onclick="openNewEmployee()">+ New employee</button>':''}</div>
-    <div class="card"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Branch</th><th>Manager PIN</th><th>Status</th></tr></thead><tbody>
-      ${rows.length?rows.map(e=>`<tr><td><b>${escHtml(e.full_name||'?')}</b></td><td>${escHtml(e.email||'?')}</td><td>${escHtml(String(e.role||'').replaceAll('_',' '))}</td><td>${escHtml(e.branch_name||'All / unassigned')}</td><td>${e.has_manager_pin?'<span class="pill ok">Set</span>':'<span class="pill">No</span>'}</td><td>${cell(e.membership_status==='ACTIVE'?'Active':'Closed')}</td></tr>`).join(''):'<tr><td colspan="6" class="empty">No employees yet.</td></tr>'}
+    let shopCode=''; try{ const p=profileRes&&profileRes.ok?await profileRes.json():null; shopCode=(p&&p.tenant&&p.tenant.shop_code)||''; }catch(e){}
+    const pending=rows.filter(e=>e.membership_status==='PENDING');
+    const active=rows.filter(e=>e.membership_status!=='PENDING');
+    const statusPill=(st)=> st==='ACTIVE'?'<span class="pill ok">Active</span>':st==='PENDING'?'<span class="pill warn">Pending approval</span>':st==='REJECTED'?'<span class="pill bad">Rejected</span>':'<span class="pill">Suspended</span>';
+    const branchOpts=(sel)=>'<option value="">All / unassigned</option>'+(branches||[]).map(b=>'<option value="'+escHtml(b.id)+'"'+(sel===b.id?' selected':'')+'>'+escHtml(b.name)+'</option>').join('');
+    el.innerHTML=`
+    <div style="display:flex;gap:10px;margin-bottom:12px;align-items:center;flex-wrap:wrap">
+      <div><h3 style="margin:0">Employees & access</h3><div class="crumb">Share your Shop ID with cashiers/managers so they can request access. Approve them here.</div></div>
+      <div class="sp"></div>
+      <div class="pill" style="font-size:13px;padding:8px 10px">Shop ID: <b id="shopCodeVal">${escHtml(shopCode||'—')}</b> ${shopCode?'<button class="btn" style="margin-left:8px;padding:2px 8px" onclick="navigator.clipboard&&navigator.clipboard.writeText(\''+escHtml(shopCode)+'\').then(()=>toast(\'Shop ID copied\'))">Copy</button>':''}</div>
+      ${can('employees.create')?'<button class="btn p" onclick="openNewEmployee()">+ New employee</button>':''}
+    </div>
+    ${pending.length?'<div class="card" style="margin-bottom:12px;border:1px solid #e6c97a"><h3 style="margin-top:0">Pending access requests</h3><table><thead><tr><th>Name</th><th>Email</th><th>Requested role</th><th>Assign branch</th><th>Action</th></tr></thead><tbody>'+
+      pending.map(e=>'<tr><td><b>'+escHtml(e.full_name||'?')+'</b></td><td>'+escHtml(e.email||'?')+'</td><td>'+escHtml(String(e.role||'').replaceAll('_',' '))+'</td><td><select class="inp" id="appr-branch-'+escHtml(e.membership_id)+'" style="min-width:160px">'+branchOpts(e.branch_id)+'</select></td><td style="white-space:nowrap">'+(can('employees.update')?'<button class="btn p" style="padding:4px 10px" onclick="approveEmployee(\''+escHtml(e.membership_id)+'\')">Approve</button> <button class="btn d" style="padding:4px 10px" onclick="rejectEmployee(\''+escHtml(e.membership_id)+'\')">Reject</button>':'<span class="crumb">No permission</span>')+'</td></tr>').join('')+
+    '</tbody></table></div>':''}
+    <div class="card"><h3 style="margin-top:0">All staff</h3><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Branch</th><th>Manager PIN</th><th>Status</th></tr></thead><tbody>
+      ${active.length?active.map(e=>'<tr><td><b>'+escHtml(e.full_name||'?')+'</b></td><td>'+escHtml(e.email||'?')+'</td><td>'+escHtml(String(e.role||'').replaceAll('_',' '))+'</td><td>'+escHtml(e.branch_name||'All / unassigned')+'</td><td>'+(e.has_manager_pin?'<span class="pill ok">Set</span>':'<span class="pill">No</span>')+'</td><td>'+statusPill(e.membership_status)+'</td></tr>').join(''):'<tr><td colspan="6" class="empty">No staff members yet.</td></tr>'}
     </tbody></table></div>`;
     window.__empBranches=branches;
   }catch(e){el.innerHTML=`<div class="card"><div class="empty">Could not load employees: ${escHtml(e.message)}</div></div>`;}
 }
+async function approveEmployee(membershipId){
+  try{
+    const sel=document.getElementById('appr-branch-'+membershipId);
+    const body={branchId: sel && sel.value ? sel.value : null};
+    const r=await apiFetch('/employees/'+encodeURIComponent(membershipId)+'/approve',{method:'POST',body:JSON.stringify(body)});
+    const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||'Could not approve');
+    toast('Staff access approved'); renderEmployees();
+  }catch(e){toast(e.message,1);}
+}
+async function rejectEmployee(membershipId){
+  if(!confirm('Reject this access request?')) return;
+  try{
+    const r=await apiFetch('/employees/'+encodeURIComponent(membershipId)+'/reject',{method:'POST',body:'{}'});
+    const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||'Could not reject');
+    toast('Request rejected'); renderEmployees();
+  }catch(e){toast(e.message,1);}
+}
+
 function openNewEmployee(){
   const branches=window.__empBranches||BRANCHES;
   modal(`<h2>New employee</h2>

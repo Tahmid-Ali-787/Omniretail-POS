@@ -101,33 +101,35 @@ shopRouter.get('/products', requirePermission('products.view'), asyncHandler(asy
 
 shopRouter.post('/products', requirePermission('products.create'), asyncHandler(async (req: AuthRequest, res) => {
   const tid = tenant(req);
-  const { sku, name } = req.body || {};
-  if (!sku || !name) throw new HttpError(400, 'sku and name are required.');
-  if (String(sku).length > 80) throw new HttpError(400, 'SKU is too long.');
-  const basePrice = Number(req.body.basePrice) || 0;
-  const costPrice = Number(req.body.costPrice) || 0;
+  const body = req.body || {};
+  const sku = String(body.sku ?? body.SKU ?? body.productSku ?? '').trim();
+  const name = String(body.name ?? body.productName ?? body.title ?? '').trim();
+  if (!sku || !name) throw new HttpError(400, 'Product name and SKU are required.');
+  if (sku.length > 80) throw new HttpError(400, 'SKU is too long.');
+  const basePrice = Number(body.basePrice ?? body.price ?? body.sellingPrice) || 0;
+  const costPrice = Number(body.costPrice ?? body.cost) || 0;
   if (basePrice < 0 || costPrice < 0) throw new HttpError(400, 'Prices cannot be negative.');
-  const branchId = req.body.branchId && isUuid(req.body.branchId) ? req.body.branchId : await defaultBranchId(tid);
+  const branchId = body.branchId && isUuid(body.branchId) ? body.branchId : await defaultBranchId(tid);
 
   const product = await UnitOfWork.execute(tid, async (uow) => {
     const created = await uow.products.createProduct({
       tenantId: tid,
-      sku: String(sku).trim(),
-      barcode: req.body.barcode ? String(req.body.barcode).trim() : undefined,
-      barcodeSource: req.body.barcodeSource,
-      name: String(name).trim(),
-      productType: req.body.productType || 'STANDARD',
+      sku,
+      barcode: body.barcode ? String(body.barcode).trim() : undefined,
+      barcodeSource: body.barcodeSource,
+      name,
+      productType: String(body.productType || body.type || 'STANDARD').toUpperCase() as any,
       basePrice,
       costPrice,
-      category: req.body.category || 'General',
-      iconEmoji: req.body.iconEmoji || '📦',
+      category: String(body.category || 'General').trim() || 'General',
+      iconEmoji: String(body.iconEmoji || body.icon || '📦').trim() || '📦',
     });
     if (!created.barcode) {
       const barcode = await BarcodeService.assignToProduct(tid, created.id, null, 'INTERNAL', uow);
       created.barcode = barcode;
       created.barcodeSource = 'INTERNAL';
     }
-    const stock = Math.max(0, Number(req.body.initialStock) || 0);
+    const stock = Math.max(0, Number(body.initialStock ?? body.stock ?? body.qty) || 0);
     if (branchId && stock > 0) {
       await uow.products.createInventoryLevel(branchId, created.id, stock);
       created.qtyOnHand = stock;
@@ -428,6 +430,24 @@ shopRouter.post('/employees', requirePermission('employees.create'), asyncHandle
 shopRouter.patch('/employees/:id', requirePermission('employees.update'), asyncHandler(async (req: AuthRequest, res) => {
   res.json(await TenantService.updateEmployee(
     tenant(req), { userId: req.auth!.userId, role: req.auth!.role }, req.params.id, req.body || {}
+  ));
+}));
+
+shopRouter.post('/employees/:id/approve', requirePermission('employees.update'), asyncHandler(async (req: AuthRequest, res) => {
+  res.json(await TenantService.setMembershipStatus(
+    tenant(req), { userId: req.auth!.userId, role: req.auth!.role }, req.params.id, 'ACTIVE', req.body?.branchId || null
+  ));
+}));
+
+shopRouter.post('/employees/:id/reject', requirePermission('employees.update'), asyncHandler(async (req: AuthRequest, res) => {
+  res.json(await TenantService.setMembershipStatus(
+    tenant(req), { userId: req.auth!.userId, role: req.auth!.role }, req.params.id, 'REJECTED'
+  ));
+}));
+
+shopRouter.post('/employees/:id/suspend', requirePermission('employees.update'), asyncHandler(async (req: AuthRequest, res) => {
+  res.json(await TenantService.setMembershipStatus(
+    tenant(req), { userId: req.auth!.userId, role: req.auth!.role }, req.params.id, 'SUSPENDED'
   ));
 }));
 

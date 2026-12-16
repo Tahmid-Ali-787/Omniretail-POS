@@ -83,10 +83,17 @@ class AuthService {
         }
         const contexts = await AuthService.getContexts(user.id);
         const tenantContexts = contexts.filter((c) => c.type === 'TENANT' && c.status === 'ACTIVE');
+        const pendingTenant = contexts.find((c) => c.type === 'TENANT' && c.status === 'PENDING_APPROVAL');
+        const rejectedTenant = contexts.find((c) => c.type === 'TENANT' && c.status === 'REJECTED');
         const platformContext = contexts.find((c) => c.type === 'PLATFORM');
         const chosen = platformContext || tenantContexts[0];
-        if (!chosen)
+        if (!chosen) {
+            if (pendingTenant)
+                throw new pool_1.HttpError(403, 'Your staff account is waiting for shop owner approval. You can sign in after the owner accepts your request.');
+            if (rejectedTenant)
+                throw new pool_1.HttpError(403, 'Your shop access request was rejected. Contact the shop owner.');
             throw new pool_1.HttpError(403, 'No active platform or shop access is assigned to this account.');
+        }
         const tokens = await AuthService.issueForContext(user.id, chosen, meta);
         await AuditService_1.AuditService.record({
             tenantId: chosen.type === 'TENANT' ? chosen.tenantId : null,
@@ -140,6 +147,103 @@ class AuthService {
         });
         return { tokens, context: chosen };
     }
+    static async lookupShopByCode(code) {
+        const normalized = String(code || '').trim().toUpperCase();
+        if (!normalized)
+            throw new pool_1.HttpError(400, 'Shop ID is required.');
+        const r = await (0, pool_1.platformQuery)(`SELECT id, name, shop_code, status FROM tenants WHERE UPPER(shop_code)= $1 LIMIT 1`, [normalized]);
+        if (!r.rows[0] || r.rows[0].status !== 'ACTIVE')
+            throw new pool_1.HttpError(404, 'Shop not found. Check the Shop ID and try again.');
+        return { tenantId: r.rows[0].id, shopName: r.rows[0].name, shopCode: r.rows[0].shop_code };
+    }
+    static async registerStaffJoin(input, meta = {}) {
+        const fullName = String(input.fullName || '').trim();
+        const email = String(input.email || '').trim().toLowerCase();
+        const shopCode = String(input.shopCode || '').trim().toUpperCase();
+        const role = String(input.role || 'CASHIER').toUpperCase();
+        if (fullName.length < 2)
+            throw new pool_1.HttpError(400, 'Your name is required.');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+            throw new pool_1.HttpError(400, 'A valid email is required.');
+        const passwordError = PasswordService_1.PasswordService.validate(input.password);
+        if (passwordError)
+            throw new pool_1.HttpError(400, passwordError);
+        if (!['CASHIER', 'STORE_MANAGER', 'INVENTORY_CLERK'].includes(role)) {
+            throw new pool_1.HttpError(400, 'Staff role must be Cashier, Manager, or Inventory Clerk.');
+        }
+        const shop = await AuthService.lookupShopByCode(shopCode);
+        const passwordHash = await PasswordService_1.PasswordService.hash(input.password);
+        const result = await (0, pool_1.withPlatformTransaction)(async (client) => {
+            const existing = await client.query('SELECT id, status FROM users WHERE LOWER(email)=LOWER($1)', [email]);
+            if (existing.rows[0]) {
+                throw new pool_1.HttpError(409, 'An account with this email already exists. Sign in, then request access to the shop.');
+            }
+            const user = await client.query(`INSERT INTO users (tenant_id, branch_id, role, email, password_hash, full_name, status)
+         VALUES ($1,NULL,$2,$3,$4,$5,'ACTIVE') RETURNING id`, [shop.tenantId, role, email, passwordHash, fullName]);
+            const userId = user.rows[0].id;
+            const membership = await client.query(`INSERT INTO tenant_memberships (user_id, tenant_id, branch_id, role, permissions, status)
+         VALUES ($1,$2,NULL,$3,'{}','PENDING')
+         ON CONFLICT (user_id, tenant_id) DO UPDATE
+           SET status=CASE WHEN tenant_memberships.status='ACTIVE' THEN tenant_memberships.status ELSE 'PENDING' END,
+               role=EXCLUDED.role,
+               updated_at=NOW()
+         RETURNING id, status`, [userId, shop.tenantId, role]);
+            const m = membership.rows[0];
+            if (m.status === 'ACTIVE') {
+                throw new pool_1.HttpError(409, 'This account already has access to this shop. Please sign in.');
+            }
+            await client.query(`INSERT INTO notifications (tenant_id, user_id, type, title, body)
+         SELECT $1, u.id, 'STAFF_JOIN_REQUEST', $2, $3
+         FROM tenant_memberships tm JOIN users u ON u.id=tm.user_id
+         WHERE tm.tenant_id=$1 AND tm.role='TENANT_OWNER' AND tm.status='ACTIVE' AND u.status='ACTIVE'`, [shop.tenantId, 'New staff access request', `${fullName} (${email}) requested ${role.replace('_', ' ').toLowerCase()} access. Review it in Employees.`]);
+            await AuditService_1.AuditService.record({
+                tenantId: shop.tenantId, userId, actionType: 'STAFF_JOIN_REQUESTED', entityId: m.id,
+                payload: { email, role, shopCode }, actorEmail: email,
+                ipAddress: meta.ip, userAgent: meta.userAgent, context: 'TENANT',
+            }, client);
+            return { userId, membershipId: m.id };
+        });
+        return {
+            message: 'Your account was created. The shop owner must approve your access before you can sign in to this shop.',
+            status: 'PENDING',
+            shop: { name: shop.shopName, shopCode: shop.shopCode },
+            user: { id: result.userId, email, name: fullName },
+        };
+    }
+    static async requestJoinForExistingUser(input, meta = {}) {
+        const shopCode = String(input.shopCode || '').trim().toUpperCase();
+        const role = String(input.role || 'CASHIER').toUpperCase();
+        if (!['CASHIER', 'STORE_MANAGER', 'INVENTORY_CLERK'].includes(role)) {
+            throw new pool_1.HttpError(400, 'Staff role must be Cashier, Manager, or Inventory Clerk.');
+        }
+        const shop = await AuthService.lookupShopByCode(shopCode);
+        const user = await (0, pool_1.platformQuery)('SELECT id, email, full_name, status FROM users WHERE id=$1', [input.userId]);
+        if (!user.rows[0] || user.rows[0].status !== 'ACTIVE')
+            throw new pool_1.HttpError(404, 'User not found.');
+        const u = user.rows[0];
+        const r = await (0, pool_1.withPlatformTransaction)(async (client) => {
+            const existing = await client.query('SELECT id, status FROM tenant_memberships WHERE user_id=$1 AND tenant_id=$2', [u.id, shop.tenantId]);
+            if (existing.rows[0]?.status === 'ACTIVE')
+                throw new pool_1.HttpError(409, 'You already have access to this shop.');
+            if (existing.rows[0]) {
+                const upd = await client.query(`UPDATE tenant_memberships SET status='PENDING', role=$3, updated_at=NOW() WHERE id=$1 RETURNING id, status`, [existing.rows[0].id, shop.tenantId, role]);
+                return upd.rows[0];
+            }
+            const ins = await client.query(`INSERT INTO tenant_memberships (user_id, tenant_id, branch_id, role, permissions, status)
+         VALUES ($1,$2,NULL,$3,'{}','PENDING') RETURNING id, status`, [u.id, shop.tenantId, role]);
+            await client.query(`INSERT INTO notifications (tenant_id, user_id, type, title, body)
+         SELECT $1, u.id, 'STAFF_JOIN_REQUEST', $2, $3
+         FROM tenant_memberships tm JOIN users u ON u.id=tm.user_id
+         WHERE tm.tenant_id=$1 AND tm.role='TENANT_OWNER' AND tm.status='ACTIVE' AND u.status='ACTIVE'`, [shop.tenantId, 'New staff access request', `${u.full_name || u.email} (${u.email}) requested ${role.replace('_', ' ').toLowerCase()} access. Review it in Employees.`]);
+            return ins.rows[0];
+        });
+        await AuditService_1.AuditService.record({
+            tenantId: shop.tenantId, userId: u.id, actionType: 'STAFF_JOIN_REQUESTED', entityId: r.id,
+            payload: { email: u.email, role, shopCode }, actorEmail: u.email,
+            ipAddress: meta.ip, userAgent: meta.userAgent, context: 'TENANT',
+        });
+        return { message: 'Access request sent. The shop owner must approve it.', status: r.status, shop: { name: shop.shopName, shopCode: shop.shopCode } };
+    }
     static async register(input, meta = {}) {
         const settings = await AuthService.getPlatformSettings();
         if (!settings.registration_enabled)
@@ -165,9 +269,10 @@ class AuthService {
                 if (existing.rows.length)
                     throw new pool_1.HttpError(409, 'An account with this email already exists.');
                 const slugBase = shopName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'shop';
-                const tenant = await client.query(`INSERT INTO tenants (name, vertical, tier, status, owner_name, owner_email, phone, slug)
-           VALUES ($1,$2,'OMNIRETAIL','ACTIVE',$3,$4,$5,$6) RETURNING id`, [shopName, (input.vertical || 'GENERAL').toUpperCase(), ownerName, email, input.phone || null,
-                    `${slugBase}-${(0, PasswordService_1.randomToken)(3)}`]);
+                const shopCode = ('SHOP-' + (0, PasswordService_1.randomToken)(4)).toUpperCase();
+                const tenant = await client.query(`INSERT INTO tenants (name, vertical, tier, status, owner_name, owner_email, phone, slug, shop_code)
+           VALUES ($1,$2,'OMNIRETAIL','ACTIVE',$3,$4,$5,$6,$7) RETURNING id, shop_code`, [shopName, (input.vertical || 'GENERAL').toUpperCase(), ownerName, email, input.phone || null,
+                    `${slugBase}-${(0, PasswordService_1.randomToken)(3)}`, shopCode]);
                 const tenantId = tenant.rows[0].id;
                 const branch = await client.query(`INSERT INTO branches (tenant_id, name, address, tax_rate_config_json)
            VALUES ($1,'Main Branch',$2,'{"default":0.08}'::jsonb) RETURNING id`, [tenantId, input.phone || null]);
